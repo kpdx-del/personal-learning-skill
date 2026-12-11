@@ -1,0 +1,53 @@
+[
+  {
+    "chapter": "函数的连续性",
+    "topic": "连续函数的线性组合",
+    "difficulty": 1,
+    "kind": "解题",
+    "verified": true,
+    "stem": "两条测量曲线在原点都连续。用极限的运算法则证明下式，并说明连续性用在了哪一步。\n$$\\lim_{x\\to 0}(2u(x)+v(x))=2u(0)+v(0)$$",
+    "points": 10,
+    "solution": "连续性保证两个分量的极限存在且分别等于各自的原点函数值。按常数倍与加法法则取极限，代入这两个函数值便得到等式。",
+    "rubric": [
+      {"criterion": "由连续性写出两个分量的极限", "points": 4},
+      {"criterion": "正确使用常数倍和加法法则", "points": 4},
+      {"criterion": "代入原点值并说明理由", "points": 2}
+    ],
+    "source": {"origin": "AI原创题", "title": "学习系统原创示例", "number": "示例一", "course": "微积分", "author": "本项目", "rights": "项目随附练习，允许复制与改编", "permitted": true, "link": "examples/示例题包.json"}
+  },
+  {
+    "chapter": "导数与可微性",
+    "topic": "分段函数在接点可微",
+    "difficulty": 2,
+    "kind": "解题",
+    "verified": true,
+    "model": "polynomial_join",
+    "stem": "一条曲线在下列接点处拼接。左段和右段的表达式依次给出。求使曲线在接点可微的两个系数。\n$$x_{0}=3$$\n$$f_{L}(x)=ax+b$$\n$$f_{R}(x)=x^2-2x+5$$",
+    "points": 15,
+    "solution": "可微要求函数连续。右段在接点处的函数值为八，故两段相接给出第一式。右段在该点的导数为四，须与左段斜率相同。联立解出两系数。两段各自可微，接点的左右导数相同，条件充分。\n$$3a+b=8$$\n$$a=2\\times 3-2=4$$\n$$b=8-12=-4$$",
+    "rubric": [
+      {"criterion": "列出接点函数值相等的方程", "points": 4},
+      {"criterion": "计算右导数并与左斜率相等", "points": 5},
+      {"criterion": "解出两个系数", "points": 4},
+      {"criterion": "说明连续及两侧导数相等", "points": 2}
+    ],
+    "source": {"origin": "AI原创题", "title": "学习系统原创示例", "number": "示例二", "course": "微积分", "author": "本项目", "rights": "项目随附练习，允许复制与改编", "permitted": true, "link": "examples/示例题包.json"}
+  },
+  {
+    "chapter": "函数的连续性",
+    "topic": "连续函数的线性组合",
+    "difficulty": 2,
+    "kind": "解题",
+    "verified": true,
+    "targets": ["连续", "条件", "极限"],
+    "stem": "两个温度传感器的读数在同一时刻都连续。它们的加权读数如下。证明加权读数在这一时刻连续。\n$$w(t)=3u(t)-2v(t)$$",
+    "points": 10,
+    "solution": "取该时刻为零点，两路读数的极限分别等于该时刻的值。将极限分配到两个常数倍后相减，得到的结果等于加权读数在零点的值，符合连续的定义。",
+    "rubric": [
+      {"criterion": "指出两路读数的极限", "points": 4},
+      {"criterion": "对差及常数倍取极限", "points": 4},
+      {"criterion": "根据连续的定义得出结论", "points": 2}
+    ],
+    "source": {"origin": "改编题", "title": "学习系统原创示例", "number": "示例三", "course": "微积分", "author": "本项目", "rights": "项目随附练习，允许复制与改编", "permitted": true, "link": "examples/示例题包.json", "changes": "由示例一更换情境与权重，要求用连续的定义给出结论"}
+  }
+]

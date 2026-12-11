@@ -1,0 +1,452 @@
+"""本地学习记录与间隔复习。各 Markdown 视图可由同一份记录重建。"""
+import argparse
+import json
+import os
+import sqlite3
+import tempfile
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+DAYS = (0, 1, 3, 7, 14, 30)
+KINDS = {"回忆": 1, "解释": 2, "解题": 3, "迁移": 4}
+RESULTS = ("通过", "错误", "提示")
+LEVELS = ("待评估", "L1 了解", "L2 理解", "L3 掌握", "L4 迁移")
+EMPTY = "暂无数据"
+BEIJING = timezone(timedelta(hours=8), "Asia/Shanghai")
+
+
+def named_zone(name):
+    if name == "Asia/Shanghai":
+        zone = BEIJING
+    elif name == "UTC":
+        zone = timezone.utc
+    else:
+        try:
+            zone = ZoneInfo(name)
+        except ZoneInfoNotFoundError:
+            raise ValueError(f"无法读取时区 {name}，请检查名称并为当前 Python 安装 tzdata") from None
+    return zone
+
+
+def settings(root):
+    cfg = json.loads((root / "settings.json").read_text(encoding="utf-8-sig"))
+    alarm = datetime.strptime(cfg["reminder_time"], "%H:%M").time()
+    return named_zone(cfg.get("study_timezone", "Asia/Shanghai")), named_zone(cfg["timezone"]), alarm
+
+
+def connect(root):
+    db = sqlite3.connect(root / "learning.sqlite3", timeout=30)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys=ON")
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS topics (
+            id INTEGER PRIMARY KEY, subject TEXT NOT NULL, title TEXT NOT NULL,
+            source TEXT NOT NULL, created TEXT NOT NULL, exam TEXT,
+            UNIQUE(subject, title)
+        );
+        CREATE TABLE IF NOT EXISTS attempts (
+            id INTEGER PRIMARY KEY, topic INTEGER NOT NULL REFERENCES topics(id),
+            day TEXT NOT NULL, kind TEXT NOT NULL, result TEXT NOT NULL,
+            evidence TEXT NOT NULL, mistake TEXT NOT NULL, cause TEXT NOT NULL,
+            UNIQUE(topic, day, kind, result, evidence, mistake, cause)
+        );
+        CREATE TABLE IF NOT EXISTS reminders (day TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS core_topics (topic INTEGER PRIMARY KEY REFERENCES topics(id));
+        CREATE TABLE IF NOT EXISTS error_details (
+            attempt INTEGER PRIMARY KEY REFERENCES attempts(id), judgment TEXT NOT NULL,
+            prevention TEXT NOT NULL
+        );
+    """)
+    return db
+
+
+@dataclass
+class State:
+    due: date
+    stage: int = 0
+    level: int = 0
+    errors: int = 0
+    last: date | None = None
+    redo: date | None = None
+    failed_on: date | None = None
+    last_pass: date | None = None
+    result: str = "待首考"
+
+
+def apply_attempt(s, a):
+    day = date.fromisoformat(a["day"])
+    kind = KINDS[a["kind"]]
+    repeat = s.failed_on == day
+    if a["result"] != "通过":
+        s.errors += 1
+        s.level = min(s.level, kind - 1)
+        s.stage = 1
+        s.due = day + timedelta(days=1)
+        s.redo = day
+        s.failed_on = day
+    elif repeat:
+        # 当天订正只关闭重练；次日独立复测才能恢复等级。
+        s.redo = None
+    else:
+        if kind < 4 or s.level >= 3:
+            s.level = max(s.level, kind)
+        s.last_pass = day
+        if day >= s.due:
+            following = min(s.stage + 1, len(DAYS) - 1)
+            gap = DAYS[following] - DAYS[s.stage] if following > s.stage else 30
+            s.stage = following
+            s.due = day + timedelta(days=gap)
+        s.redo = None
+    s.last = day
+    s.result = a["result"]
+
+
+def overdue(due, today):
+    return due < today
+
+
+def course_route(folder):
+    named = folder / f"{folder.name}课程路线.md"
+    return named if named.is_file() else folder / "课程路线.md"
+
+
+def subjects(root):
+    return sorted(p.name for p in (root / "subjects").iterdir() if p.is_dir() and course_route(p).is_file())
+
+
+def nonblank(value):
+    value = value.strip()
+    if not value:
+        raise argparse.ArgumentTypeError("必填内容不能为空")
+    return value
+
+
+def atomic_text(path, body):
+    path.parent.mkdir(exist_ok=True, parents=True)
+    if path.is_file() and path.read_text(encoding="utf-8") == body:
+        return
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as f:
+        temp = Path(f.name)
+        try:
+            f.write(body)
+        except BaseException:
+            f.close()
+            temp.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def cell(value):
+    return str(value).replace("\\", "\\\\").replace("|", "\\|").replace("\n", " ").replace("\r", " ")
+
+
+def table(headers, rows, empty=EMPTY):
+    def line(values):
+        return "| " + " | ".join(cell(v) for v in values) + " |"
+    rows = list(rows)
+    if not rows:
+        return empty + "\n"
+    return "\n".join([line(headers), line(["---"] * len(headers)), *(line(r) for r in rows)]) + "\n"
+
+
+def ratio(n, d):
+    return f"{100*n/d:.0f}%（{n}/{d}）" if d else EMPTY
+
+
+def page(title, today, body):
+    return f"# {title}\n\n截至 {today} · 自动生成。通过学习脚本更新记录。\n\n{body.rstrip()}\n"
+
+
+@dataclass
+class Item:
+    topic: sqlite3.Row
+    state: State
+    attempts: list
+    mistakes: list
+    week_before: int | None
+    retention: list
+    repeats: int
+
+    def exam_left(self, today):
+        return (date.fromisoformat(self.topic["exam"]) - today).days if self.topic["exam"] else None
+
+    def priority(self, today):
+        exam = self.exam_left(today)
+        return (not overdue(self.state.due, today), self.state.errors < 2,
+                not self.topic["core"], exam is None or not 0 <= exam <= 14, self.state.due,
+                exam if exam is not None and exam >= 0 else 10**6, self.topic["id"])
+
+
+def collect(db, today):
+    attempts = defaultdict(list)
+    for a in db.execute("""SELECT a.*, d.judgment, d.prevention FROM attempts a
+                           LEFT JOIN error_details d ON d.attempt=a.id WHERE day<=? ORDER BY day,a.id""", (today.isoformat(),)):
+        attempts[a["topic"]].append(a)
+    items = []
+    cutoff = today - timedelta(days=7)
+    for t in db.execute("""SELECT t.*, c.topic IS NOT NULL AS core FROM topics t
+                           LEFT JOIN core_topics c ON c.topic=t.id WHERE created<=? ORDER BY subject,t.id""", (today.isoformat(),)):
+        s = State(date.fromisoformat(t["created"]))
+        before = None
+        mistakes, retention = [], []
+        repeats = 0
+        history = attempts[t["id"]]
+        for a in history:
+            day = date.fromisoformat(a["day"])
+            if s.last_pass and s.last_pass < day and day >= s.due and s.last != day:
+                retention.append(a["result"] == "通过")
+            if a["result"] != "通过":
+                repeats += int(s.errors > 0)
+                mistakes.append(a)
+            apply_attempt(s, a)
+            if day <= cutoff:
+                before = s.level
+        items.append(Item(t, s, history, mistakes, before, retention, repeats))
+    return items
+
+
+def task_rows(due, today):
+    for i in due:
+        t, s = i.topic, i.state
+        exam = i.exam_left(today)
+        flags = []
+        if overdue(s.due, today):
+            flags.append(f"逾期 {(today-s.due).days} 天")
+        if s.errors >= 2:
+            flags.append("重复失误")
+        if t["core"]:
+            flags.append("核心知识")
+        if exam is not None and 0 <= exam <= 14:
+            flags.append(f"距考试 {exam} 天")
+        if s.redo == today:
+            action = "遮住解析，重做首错步骤；次日换题复测"
+        elif s.level >= 3:
+            action = "换情境完成迁移题，说明方法适用条件"
+        elif s.level == 2:
+            action = "闭卷独立解题，保留完整过程"
+        else:
+            action = "闭卷回忆并解释，再独立尝试一道题"
+        yield (t["id"], t["subject"], t["title"], s.due, "、".join(flags) or "今日", action)
+
+
+TASK_COLS = ("编号", "学科", "知识点", "复测日期", "优先依据", "行动")
+
+
+def render(root, db, today, export=False):
+    items = collect(db, today)
+    grouped = defaultdict(list)
+    for i in items:
+        grouped[i.topic["subject"]].append(i)
+    due = sorted((i for i in items if i.state.due <= today or i.state.redo == today),
+                 key=lambda i: i.priority(today))
+    tasks = table(TASK_COLS, task_rows(due, today), "今日无待办" if items else EMPTY)
+    queue = "## 每日复习清单\n\n" + tasks + "\n## 全部条目\n\n"
+    rows = []
+    for i in items:
+        t, s = i.topic, i.state
+        rows.append((t["id"], t["subject"], t["title"],
+                     " / ".join(a["mistake"] for a in i.mistakes) or "—",
+                     " / ".join(a["cause"] for a in i.mistakes) or "—",
+                     LEVELS[s.level], s.last or "—", s.due, s.errors, s.result, t["source"]))
+    queue += table(("编号", "所属学科", "知识点", "历史错误", "根本原因", "掌握等级", "上次考核日期",
+                    "下次复习日期", "累计错误次数", "考核结果", "来源文件"), rows)
+    atomic_text(root / "REVIEW_QUEUE.md", page("跨学科复习队列", today, queue))
+    progress, metrics, distribution, change = [], [], [], []
+    navigation = []
+    for name in subjects(root):
+        group = grouped[name]
+        folder = root / "subjects" / name
+        mastery = ratio(sum(i.state.level >= 3 for i in group), len(group))
+        route = course_route(folder).relative_to(root).with_suffix("").as_posix()
+        entry = f"- [[{route}|{name}]]"
+        if (folder / "question_bank" / "目录.md").is_file():
+            entry += f"　·　[[subjects/{name}/question_bank/目录|题库与已发卷]]"
+        navigation.append(entry)
+        progress.append((name, len(group) if group else EMPTY, mastery))
+        retention = [r for i in group for r in i.retention]
+        n_errors = sum(i.state.errors for i in group)
+        first_solves = []
+        for i in group:
+            seen = set()
+            failed_day = None
+            for a in i.attempts:
+                if a["day"] != failed_day and a["kind"] in ("解题", "迁移") and a["day"] not in seen:
+                    first_solves.append(a["result"] == "通过")
+                    seen.add(a["day"])
+                if a["result"] != "通过":
+                    failed_day = a["day"]
+        metrics.append((name, ratio(sum(retention), len(retention)),
+                        ratio(sum(i.repeats for i in group), n_errors), ratio(sum(first_solves), len(first_solves))))
+        distribution.append((name, *(sum(i.state.level == n for i in group) if group else EMPTY for n in range(5))))
+        paired = [i for i in group if i.week_before is not None]
+        delta = [i.state.level - i.week_before for i in paired]
+        week = (f"上升 {sum(d>0 for d in delta)} · 持平 {delta.count(0)} · 下降 {sum(d<0 for d in delta)}"
+                if paired else EMPTY)
+        change.append((name, week, len(paired) if paired else "—"))
+        atomic_text(folder / "学习进度.md", page(name + " · 学习进度", today,
+                    f"已登记知识点的 L3+ 比例：{mastery}\n\n近七日同项等级变化：{week}\n\n[[{route}|查看课程路线与原资料]]"))
+        atomic_text(folder / "知识档案.md", page(name + " · 知识档案", today,
+                    table(("编号", "知识点", "等级", "下次复测", "来源"), (
+                        (i.topic["id"], i.topic["title"], LEVELS[i.state.level], i.state.due, i.topic["source"]) for i in group))))
+        atomic_text(folder / "错误档案.md", page(name + " · 错误档案", today,
+                    table(("编号", "知识点", "日期", "错误现象", "原始判断", "根本原因", "预防措施", "当次证据"), (
+                        (i.topic["id"], i.topic["title"], a["day"], a["mistake"], a["judgment"] or "历史未单列",
+                         a["cause"], a["prevention"] or "历史未单列", a["evidence"])
+                        for i in group for a in i.mistakes))))
+        atomic_text(folder / "独立考核记录.md", page(name + " · 独立考核记录", today,
+                    table(("编号", "知识点", "日期", "考核类型", "结果", "作答证据"), (
+                        (i.topic["id"], i.topic["title"], a["day"], a["kind"], a["result"], a["evidence"])
+                        for i in group for a in i.attempts))))
+    if due:
+        late = sum(overdue(i.state.due, today) for i in due)
+        daily = f"今天有 {len(due)} 项复习，其中 {late} 项逾期。\n\n"
+        daily += table(TASK_COLS, task_rows(due[:5], today))
+    else:
+        daily = "今天没有到期的复习。" if items else "还没有登记知识点。选择下面的学科即可开始。"
+    dash = "## 今日复习\n\n" + daily.rstrip() + "\n\n[[REVIEW_QUEUE|查看完整复习清单]]"
+    dash += "\n\n## 选择学科\n\n" + "\n".join(navigation)
+    if items:
+        statistics = "\n".join((
+            "## 各学科进度\n", table(("学科", "已登记知识点数", "已登记点中达到 L3+"), progress),
+            "## 掌握分布\n", table(("学科", *LEVELS), distribution),
+            "## 考核指标\n", table(("学科", "知识留存率", "重复错误率", "独立解题成功率"), metrics),
+            "## 每周能力变化\n", table(("学科", "与七天前相比", "可比较知识点"), change),
+            "百分比括号中为分子/分母。[[使用说明#指标口径|查看指标定义]]。"))
+        dash += "\n\n> [!info]- 查看学习统计\n" + "\n".join("> " + line for line in statistics.splitlines())
+    else:
+        dash += "\n\n学习统计：暂无数据。"
+    dash += "\n\n[[使用说明]] · [[LEARNING_RULES|教学规则]] · [[题库与纸卷]]"
+    atomic_text(root / "DASHBOARD.md", page("学习看板", today, dash))
+    if export:
+        atomic_text(root / "archives" / f"{today}-每日清单.md", page("每日复习清单", today, tasks))
+    return len(due)
+
+
+def parser(root):
+    cli = argparse.ArgumentParser(description=__doc__)
+    sub = cli.add_subparsers(dest="command", required=True)
+    add = sub.add_parser("add", help="登记真实知识点，建立 D0 复习")
+    add.add_argument("subject", choices=subjects(root))
+    add.add_argument("title", type=nonblank)
+    add.add_argument("--source", required=True, type=nonblank)
+    add.add_argument("--exam", type=date.fromisoformat, help="此重点关联的考试日期")
+    add.add_argument("--date", type=date.fromisoformat)
+    assess = sub.add_parser("assess", help="追加一次真实考核")
+    assess.add_argument("id", type=int)
+    assess.add_argument("kind", choices=KINDS)
+    assess.add_argument("result", choices=RESULTS)
+    assess.add_argument("--evidence", required=True, type=nonblank)
+    assess.add_argument("--mistake", type=nonblank)
+    assess.add_argument("--cause", type=nonblank)
+    assess.add_argument("--judgment", type=nonblank)
+    assess.add_argument("--prevent", type=nonblank)
+    assess.add_argument("--date", type=date.fromisoformat)
+    exam = sub.add_parser("exam", help="设置重点考试日或取消重点")
+    exam.add_argument("id", type=int)
+    dates = exam.add_mutually_exclusive_group(required=True)
+    dates.add_argument("--date", type=date.fromisoformat)
+    dates.add_argument("--clear", action="store_true")
+    core = sub.add_parser("core", help="标记或撤销核心知识点")
+    core.add_argument("id", type=int)
+    core.add_argument("flag", choices=("on", "off"))
+    gen = sub.add_parser("refresh", help="重新生成看板和队列")
+    gen.add_argument("--export", action="store_true", help="另存当日清单")
+    sub.add_parser("tick", help="任务计划程序入口，按设定时区每日提醒")
+    return cli
+
+
+def record(db, args, today):
+    if args.command == "core":
+        if not db.execute("SELECT 1 FROM topics WHERE id=?", (args.id,)).fetchone():
+            raise ValueError("找不到这个知识点编号")
+        if args.flag == "on":
+            db.execute("INSERT OR IGNORE INTO core_topics VALUES(?)", (args.id,))
+        else:
+            db.execute("DELETE FROM core_topics WHERE topic=?", (args.id,))
+        return
+    if args.command == "exam":
+        cur = db.execute("UPDATE topics SET exam=? WHERE id=?",
+                         (str(args.date) if args.date else None, args.id))
+        if not cur.rowcount:
+            raise ValueError("找不到这个知识点编号")
+        return
+    day = args.date or today
+    if day > today:
+        raise ValueError("学习或考核日期不能晚于当前学习日")
+    if args.command == "add":
+        cur = db.execute("INSERT INTO topics(subject,title,source,created,exam) VALUES(?,?,?,?,?)",
+                         (args.subject, args.title, args.source, str(day), str(args.exam) if args.exam else None))
+        return cur.lastrowid
+    t = db.execute("SELECT created FROM topics WHERE id=?", (args.id,)).fetchone()
+    if not t:
+        raise ValueError("找不到这个知识点编号")
+    last = db.execute("SELECT MAX(day) FROM attempts WHERE topic=?", (args.id,)).fetchone()[0]
+    if str(day) < (last or t["created"]):
+        raise ValueError("考核日期必须在登记日及上次考核日当天或之后")
+    details = (args.mistake, args.cause, args.judgment, args.prevent)
+    if args.result != "通过" and not all(details):
+        raise ValueError("失误必须记录 --mistake、--judgment、--cause 和 --prevent")
+    if args.result == "通过" and any(details):
+        raise ValueError("依赖提示或答错请选相应结果，并另记独立复测")
+    cur = db.execute("""INSERT INTO attempts(topic,day,kind,result,evidence,mistake,cause)
+                  VALUES(?,?,?,?,?,?,?)""",
+               (args.id, str(day), args.kind, args.result, args.evidence, args.mistake or "", args.cause or ""))
+    if args.result != "通过":
+        db.execute("INSERT INTO error_details VALUES(?,?,?)", (cur.lastrowid, args.judgment, args.prevent))
+    return cur.lastrowid
+
+
+def dashboard_is_current(root, today):
+    dashboard = root / "DASHBOARD.md"
+    if not dashboard.is_file():
+        return False
+    with dashboard.open(encoding="utf-8") as stream:
+        return any(stream.readline().startswith(f"截至 {today} ·") for _ in range(3))
+
+
+def run(root, argv=None, now=None, notify=None):
+    args = parser(root).parse_args(argv)
+    study_zone, zone, alarm = settings(root)
+    now = now.astimezone(zone) if now else datetime.now(zone)
+    today = now.astimezone(study_zone).date()
+    alarm_day = str(now.date())
+    notify_now = args.command == "tick" and now.time() >= alarm
+    if args.command == "tick" and not notify_now and dashboard_is_current(root, today):
+        return
+    db = connect(root)
+    try:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if args.command in ("add", "assess", "exam", "core"):
+                topic_id = record(db, args, today)
+            if notify_now:
+                sent = db.execute("SELECT 1 FROM reminders WHERE day=?", (alarm_day,)).fetchone()
+                if sent and dashboard_is_current(root,today):
+                    return
+        # 原始记录先提交。刷新失败时只需执行 refresh。生成视图时锁住同库写操作。
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            count = render(root, db, today, getattr(args, "export", False))
+            if notify_now:
+                if db.execute("SELECT 1 FROM reminders WHERE day=?", (alarm_day,)).fetchone():
+                    return
+                if count:
+                    if notify is None and os.name != "nt":
+                        raise ValueError("桌面提醒支持 Windows，查看复习清单请运行 learn refresh")
+                    (notify or os.startfile)(str(root / "REVIEW_QUEUE.md"))
+                db.execute("INSERT INTO reminders VALUES(?)", (alarm_day,))
+            if args.command == "add":
+                print(f"知识点编号 {topic_id}")
+            print(f"{today} · 每日复习 {count} 项")
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit("请使用 study.py --vault 学习库路径 learn 子命令")
