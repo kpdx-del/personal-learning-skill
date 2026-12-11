@@ -1,0 +1,14 @@
+{
+  "name": "黑白宋体 · 宽行",
+  "ink": "#171717",
+  "accent": "#262626",
+  "muted": "#505050",
+  "rule": "#aaaaaa",
+  "body_font": "simsun.ttc",
+  "heading_font": "simhei.ttf",
+  "title_pt": 21,
+  "body_pt": 12.5,
+  "margin_pt": 56,
+  "line_height": 1.8,
+  "answer_line_pt": 32
+}

@@ -2,6 +2,12 @@
 
 把课程资料、真实作答和下次该练的题放在同一个本地学习库里。你可以在 Codex 里说“开始今天的复习”，也可以把纸笔作答拍照交给它，按原题的评分标准批改。学习库以 SQLite 保存记录，自动生成 Obsidian 或其他 Markdown 编辑器能打开的看板、复习队列和各科错题档案。
 
+## 期末复习与可打印习题册
+
+本仓库还提供可独立安装的 [exam-review](skills/exam-review/SKILL.md)。把整个 `skills/exam-review` 目录复制到 Codex 的个人技能目录后，可说「用 $exam-review 按老师的考纲生成分章习题册、评分卷和一页公式提要」。
+
+默认使用「青墨 A4 练习纸」：微软雅黑正文、深青色小标题，每道题单独一页。你可以说「换成黑白宋体，增大字号，放宽答题横线」，也可以自行编辑 JSON，修改颜色、字体、页边距、正文行距和横线间距。首次试用可直接运行[原创示例和模板说明](skills/exam-review/references/chapter-packs.md)。
+
 ## 在 Codex 里使用
 
 1. 下载或克隆本仓库，将整个 [personal-learning](skills/personal-learning) 文件夹复制到 `~/.codex/skills/`。设置了 `CODEX_HOME` 时使用其下的 `skills/`。新会话中可用 `$personal-learning` 调用。

@@ -1,0 +1,4 @@
+interface:
+  display_name: "期末复习"
+  short_description: "排期末复习日程、全网搜整套卷、制作留足手写区的试卷与考频图谱"
+  default_prompt: "用 $exam-review 根据考纲、老师 PPT 和往年卷排期末复习日程，搜索同课整套卷并给纸笔练习留足作答空间。"

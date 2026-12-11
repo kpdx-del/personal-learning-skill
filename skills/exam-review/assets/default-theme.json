@@ -1,0 +1,17 @@
+{
+  "name": "青墨 A4 练习纸",
+  "ink": "#192e39",
+  "accent": "#176568",
+  "muted": "#4e6268",
+  "rule": "#c1cfd0",
+  "body_font": "msyh.ttc",
+  "heading_font": "msyhbd.ttc",
+  "math_fontset": "stix",
+  "title_pt": 22,
+  "heading_pt": 14,
+  "body_pt": 11.8,
+  "formula_pt": 15,
+  "margin_pt": 48,
+  "line_height": 1.65,
+  "answer_line_pt": 26
+}
