@@ -3,7 +3,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stdout
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import unquote
@@ -91,6 +91,42 @@ class WorkflowTests(unittest.TestCase):
 
     def read(self, name):
         return (self.root / name).read_text(encoding="utf-8")
+
+    def test_formula_and_concept_ratings_are_independent_of_mastery(self):
+        source = "同一份微积分讲义第 2 页"
+        formula = r"\frac{f(b)-f(a)}{b-a}"
+        self.cli("add", "数学", "平均变化率", "--source", source, "--stars", "1",
+                 "--formula", "$$" + formula + "$$", "--condition", "$a<b$")
+        self.cli("add", "数学", "连续性", "--source", source, "--stars", "2")
+        self.cli("add", "数学", "可微的含义", "--source", source, "--stars", "3")
+        self.add("数学", "自选阅读")
+        self.cli("refresh", "--export")
+        index = self.read("subjects/数学/知识档案.md")
+        expected = ["★★★ 可微的含义", "★★ 连续性", "★ 平均变化率", "自选阅读"]
+        positions = [index.index(label) for label in expected]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("$$\n" + formula + "\n$$", index)
+        self.assertIn("$a<b$", index)
+        for view in ("DASHBOARD.md", "REVIEW_QUEUE.md", "archives/2026-12-01-每日清单.md"):
+            self.assertIn("★★★ 可微的含义", self.read(view))
+            self.assertNotIn(formula, self.read(view))
+        self.assertIn("![[../知识档案#^star-k0001]]", self.read("subjects/数学/笔记/K0001.md"))
+        self.assertIn("^star-k0001", index)
+        self.cli("mark", "1", "3")
+        self.assertIn("★★★ 平均变化率", self.read("subjects/数学/知识档案.md"))
+        self.assertIn(formula, self.read("subjects/数学/知识档案.md"))
+        with closing(sqlite3.connect(self.root / "learning.sqlite3")) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT topic FROM core_topics ORDER BY topic").fetchall(), [(1,), (3,)])
+        self.assertIn("待评估 · 下次复测 2026-12-01", self.read("subjects/数学/知识档案.md"))
+        self.cli("mark", "1", "0")
+        self.assertNotIn("★ 平均变化率", self.read("subjects/数学/知识档案.md"))
+        self.assertIn(formula, self.read("subjects/数学/知识档案.md"))
+        self.assertIn("$a<b$", self.read("subjects/数学/知识档案.md"))
+        self.cli("mark", "1", "2", "--formula", r"\frac{\Delta y}{\Delta x}")
+        self.assertNotIn("$a<b$", self.read("subjects/数学/知识档案.md"))
+        self.cli("mark", "1", "2", "--clear-formula")
+        self.assertNotIn(r"\frac", self.read("subjects/数学/知识档案.md"))
 
     def test_empty_dashboard_and_idempotent_export(self):
         folder = self.root / "subjects" / "数学"

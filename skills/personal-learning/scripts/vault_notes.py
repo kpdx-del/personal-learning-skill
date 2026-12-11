@@ -19,7 +19,7 @@ def link(directory, target, label, fragment=""):
         relative = "./" + relative
     href = quote(relative, safe="/")
     if fragment:
-        href += "#" + quote(fragment, safe="=")
+        href += "#" + quote(fragment, safe="=^")
     return f"[{label}]({href})"
 
 
@@ -49,9 +49,41 @@ def answer_note(root, topic):
     return root / "subjects" / topic["subject"] / "笔记" / f"K{topic['id']:04}.md"
 
 
+STAR_GOALS = ("未标星", "理解条件，给式会用", "能解释原理或从定义推导", "能闭卷复述或默写，并独立应用")
+
+
+def starred_title(topic):
+    title = " ".join(topic["title"].splitlines())
+    return "★" * topic["stars"] + " " + title if topic["stars"] else title
+
+
+def knowledge_entry(root, topic, mastery, due):
+    note = answer_note(root, topic)
+    folder = note.parent.parent
+    key = note.stem
+    lines = [f"**{starred_title(topic)}** · {STAR_GOALS[topic['stars']]} ^star-{key.lower()}"]
+    if topic["formula"]:
+        lines.append("$$\n" + topic["formula"] + "\n$$")
+        if topic["condition"]:
+            lines.append("适用条件：" + topic["condition"])
+    lines.append("题源：" + reference(root, folder, topic["source"]))
+    lines.append(f"{key} · {mastery} · 下次复测 {due} · {link(folder, note, '打开笔记')}")
+    return "\n\n".join(lines)
+
+
 def ensure_answer_note(root, topic, route):
     path = answer_note(root, topic)
+    embed = f"![[../知识档案#^star-{path.stem.lower()}]]"
+    details = link(path.parent, path.parent.parent / "知识档案.md", "查看知识点与公式", "^star-" + path.stem.lower())
+    focus = f"{embed}\n\n{details}\n"
     if path.exists():
+        if topic["stars"] or topic["formula"]:
+            # 为旧版手写笔记补一次引用。改星与改公式只更新引用的知识档案。
+            with path.open("r", encoding="utf-8") as stream:
+                has_embed = any(embed in line for line in stream)
+            if not has_embed:
+                with path.open("a", encoding="utf-8") as stream:
+                    stream.write("\n\n" + focus)
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     title = " ".join(topic["title"].splitlines())
@@ -60,7 +92,7 @@ def ensure_answer_note(root, topic, route):
     body = (f"---\naliases: [{alias}]\n---\n\n# {title}\n\n"
             f"{link(path.parent, route, topic['subject'])} · "
             f"{link(path.parent, root / 'REVIEW_QUEUE.md', '复习清单')}\n\n"
-            f"题源：{source}\n\n## 独立作答\n\n"
+            f"题源：{source}\n\n{focus}\n## 独立作答\n\n"
             "<!-- 每次练习另起一段，记下日期、题号和看到提示前的原答。 -->\n\n"
             "## 订正与复测\n\n<!-- 记录首错步骤、核实依据和下次怎样检查。 -->\n")
     try:

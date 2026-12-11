@@ -127,6 +127,42 @@ class InstallationTests(unittest.TestCase):
         record = destination / "subjects/数学/独立考核记录.md"
         self.assertEqual(self.targets(record)["K0001.md · 独立作答"], (destination / note, "独立作答"))
 
+    def test_old_core_and_handwritten_note_gain_one_live_rating(self):
+        self.cli("init", "数学", standard_library=True)
+        self.cli("learn", "add", "数学", "导数", "--source", "讲义第 2 页")
+        subject = self.vault / "subjects/数学"
+        note = subject / "笔记/K0001.md"
+        handwritten = "# 自己的标题\r\n\r\n## 独立作答\r\n我的第一版推导。".encode("utf-8")
+        note.write_bytes(handwritten)
+        with closing(sqlite3.connect(self.vault / "learning.sqlite3")) as db:
+            db.execute("INSERT INTO core_topics VALUES(1)")
+            db.commit()
+        self.cli("learn", "refresh", standard_library=True)
+        self.assertIn("★★★ 导数", (subject / "知识档案.md").read_text(encoding="utf-8"))
+        self.assertTrue(note.read_bytes().startswith(handwritten))
+        self.assertEqual(note.read_text(encoding="utf-8").count("![[../知识档案#^star-k0001]]"), 1)
+        original = note.read_bytes()
+        self.cli("learn", "mark", "1", "2", "--formula", r"f^{\prime}(a)=2a")
+        self.cli("learn", "refresh")
+        self.assertEqual(note.read_bytes(), original)
+        self.assertEqual(self.targets(note)["查看知识点与公式"], (subject / "知识档案.md", "^star-k0001"))
+        self.assertIn("★★ 导数", (subject / "知识档案.md").read_text(encoding="utf-8"))
+
+    def test_malformed_star_or_formula_leaves_learning_record_intact(self):
+        self.cli("init", "数学", standard_library=True)
+        for invalid in (("--stars", "4"), ("--formula", "$$x$"), ("--condition", "只在原点")):
+            self.cli("learn", "add", "数学", "测试", "--source", "讲义", *invalid, success=False)
+        self.cli("learn", "mark", "48", "3", success=False)
+        self.cli("learn", "add", "数学", "测试", "--source", "讲义", "--stars", "2",
+                 "--formula", "$x^2$", "--condition", "实数")
+        self.cli("learn", "mark", "1", "0", "--clear-formula", "--condition", "实数", success=False)
+        index = (self.vault / "subjects/数学/知识档案.md").read_text(encoding="utf-8")
+        self.assertIn("★★ 测试", index)
+        self.assertIn("$$\nx^2\n$$", index)
+        with closing(sqlite3.connect(self.vault / "learning.sqlite3")) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM topics").fetchone(), (1,))
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM attempts").fetchone(), (0,))
+
     def test_documented_paper_workflow_from_clean_install(self):
         self.cli("init", "数学")
         pack = self.vault / "examples/示例题包.json"

@@ -2,11 +2,13 @@
 import argparse
 import json
 import os
+import re
 import sqlite3
 import tempfile
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from itertools import groupby
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -57,6 +59,11 @@ def connect(root):
         );
         CREATE TABLE IF NOT EXISTS reminders (day TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS core_topics (topic INTEGER PRIMARY KEY REFERENCES topics(id));
+        CREATE TABLE IF NOT EXISTS topic_material (
+            topic INTEGER PRIMARY KEY REFERENCES topics(id),
+            lower_stars INTEGER NOT NULL CHECK(lower_stars BETWEEN 0 AND 2),
+            formula TEXT NOT NULL, condition TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS error_details (
             attempt INTEGER PRIMARY KEY REFERENCES attempts(id), judgment TEXT NOT NULL,
             prevention TEXT NOT NULL
@@ -126,6 +133,17 @@ def nonblank(value):
     return value
 
 
+def formula_body(value):
+    value = nonblank(value)
+    for delimiter in ("$$", "$"):
+        if value.startswith(delimiter) and value.endswith(delimiter):
+            value = value[len(delimiter):-len(delimiter)].strip()
+            break
+    if not value or re.search(r"(?<!\\)\$", value):
+        raise argparse.ArgumentTypeError("请给出一段 LaTeX 公式，或用一对 $$ 包住整段")
+    return value
+
+
 def atomic_text(path, body):
     path.parent.mkdir(exist_ok=True, parents=True)
     if path.is_file() and path.read_text(encoding="utf-8") == body:
@@ -192,8 +210,12 @@ def collect(db, today):
         attempts[a["topic"]].append(a)
     items = []
     cutoff = today - timedelta(days=7)
-    for t in db.execute("""SELECT t.*, c.topic IS NOT NULL AS core FROM topics t
-                           LEFT JOIN core_topics c ON c.topic=t.id WHERE created<=? ORDER BY subject,t.id""", (today.isoformat(),)):
+    for t in db.execute("""SELECT t.*, c.topic IS NOT NULL AS core,
+                               CASE WHEN c.topic IS NOT NULL THEN 3 ELSE COALESCE(m.lower_stars, 0) END AS stars,
+                               COALESCE(m.formula, '') AS formula, COALESCE(m.condition, '') AS condition
+                           FROM topics t LEFT JOIN core_topics c ON c.topic=t.id
+                           LEFT JOIN topic_material m ON m.topic=t.id
+                           WHERE created<=? ORDER BY subject,t.id""", (today.isoformat(),)):
         s = State(date.fromisoformat(t["created"]))
         before = None
         mistakes, retention = [], []
@@ -235,7 +257,7 @@ def task_rows(due, today, root, directory):
         else:
             action = "闭卷回忆并解释，再独立尝试一道题"
         note = vault_notes.link(directory, vault_notes.answer_note(root, t), "打开笔记")
-        yield (t["id"], t["subject"], t["title"], s.due, "、".join(flags) or "今日", action, note)
+        yield (t["id"], t["subject"], vault_notes.starred_title(t), s.due, "、".join(flags) or "今日", action, note)
 
 
 TASK_COLS = ("编号", "学科", "知识点", "复测日期", "优先依据", "行动", "独立作答")
@@ -262,7 +284,7 @@ def render(root, db, today, export=False):
     rows = []
     for i in items:
         t, s = i.topic, i.state
-        rows.append((t["id"], t["subject"], t["title"],
+        rows.append((t["id"], t["subject"], vault_notes.starred_title(t),
                      " / ".join(a["mistake"] for a in i.mistakes) or "—",
                      " / ".join(a["cause"] for a in i.mistakes) or "—",
                      LEVELS[s.level], s.last or "—", s.due, s.errors, s.result,
@@ -281,6 +303,7 @@ def render(root, db, today, export=False):
         for i in group:
             vault_notes.ensure_answer_note(root, i.topic, route)
         entry = "- " + vault_notes.link(root, route, name)
+        entry += " · " + vault_notes.link(root, folder / "知识档案.md", "星标知识点与公式")
         entry += " · " + vault_notes.link(root, folder / "错误档案.md", "错题")
         catalog = folder / "question_bank" / "目录.md"
         if catalog.is_file():
@@ -310,15 +333,17 @@ def render(root, db, today, export=False):
         atomic_text(folder / "学习进度.md", page(name + " · 学习进度", today,
                     f"已登记知识点的 L3+ 比例：{mastery}\n\n近七日同项等级变化：{week}\n\n"
                     + vault_notes.link(folder, route, "查看课程路线与原资料")))
-        atomic_text(folder / "知识档案.md", page(name + " · 知识档案", today,
-                    table(("编号", "知识点", "等级", "下次复测", "来源", "作答笔记"), (
-                        (i.topic["id"], i.topic["title"], LEVELS[i.state.level], i.state.due,
-                         vault_notes.reference(root, folder, i.topic["source"]),
-                         vault_notes.link(folder, vault_notes.answer_note(root, i.topic), "打开笔记")) for i in group))))
+        cards = []
+        ranked = sorted(group, key=lambda i: -i.topic["stars"])
+        for stars, entries in groupby(ranked, key=lambda i: i.topic["stars"]):
+            cards.append("## " + ("未标星", "一星", "二星", "三星")[stars])
+            cards.extend(vault_notes.knowledge_entry(root, i.topic, LEVELS[i.state.level], i.state.due)
+                         for i in entries)
+        atomic_text(folder / "知识档案.md", page(name + " · 知识档案", today, "\n\n".join(cards) or EMPTY))
         atomic_text(folder / "错误档案.md", page(name + " · 错误档案", today,
                     table(("编号", "知识点", "日期", "错误现象", "原始判断", "根本原因", "预防措施", "当次证据"), (
                         (i.topic["id"], vault_notes.link(folder, vault_notes.answer_note(root, i.topic), "作答笔记") +
-                         " · " + i.topic["title"], a["day"], a["mistake"], a["judgment"] or "历史未单列",
+                         " · " + vault_notes.starred_title(i.topic), a["day"], a["mistake"], a["judgment"] or "历史未单列",
                          a["cause"], a["prevention"] or "历史未单列", evidence(a, folder))
                         for i in group for a in i.mistakes))))
         atomic_text(folder / "独立考核记录.md", page(name + " · 独立考核记录", today,
@@ -361,6 +386,16 @@ def parser(root):
     add.add_argument("--source", required=True, type=nonblank)
     add.add_argument("--exam", type=date.fromisoformat, help="此重点关联的考试日期")
     add.add_argument("--date", type=date.fromisoformat)
+    add.add_argument("--stars", type=int, choices=range(4), default=0, help="重要程度，0 为未标星")
+    mark = sub.add_parser("mark", help="设置知识点或公式的星级，0 表示取消星标")
+    mark.add_argument("id", type=int)
+    mark.add_argument("stars", type=int, choices=range(4))
+    for command in (add, mark):
+        formula = command.add_mutually_exclusive_group()
+        formula.add_argument("--formula", type=formula_body, help="一段 LaTeX 公式")
+        if command is mark:
+            formula.add_argument("--clear-formula", action="store_const", const="", dest="formula")
+        command.add_argument("--condition", type=nonblank, help="公式的适用条件")
     assess = sub.add_parser("assess", help="追加一次真实考核")
     assess.add_argument("id", type=int)
     assess.add_argument("kind", choices=KINDS)
@@ -385,7 +420,32 @@ def parser(root):
     return cli
 
 
+def mark_topic(db, topic_id, stars, formula, condition):
+    row = db.execute("""SELECT COALESCE(m.formula, '') AS formula, COALESCE(m.condition, '') AS condition FROM topics t
+                        LEFT JOIN topic_material m ON m.topic=t.id WHERE t.id=?""", (topic_id,)).fetchone()
+    if row is None:
+        raise ValueError("找不到这个知识点编号")
+    expression = row["formula"] if formula is None else formula
+    if condition and not expression:
+        raise ValueError("请先登记公式，再填写适用条件")
+    scope = row["condition"] if expression == row["formula"] else ""
+    if condition is not None:
+        scope = condition
+    # 三星沿用已有核心知识点记录，旧库与原来的复习、组卷优先级共用同一标记。
+    if stars == 3:
+        db.execute("INSERT OR IGNORE INTO core_topics(topic) VALUES(?)", (topic_id,))
+    else:
+        db.execute("DELETE FROM core_topics WHERE topic=?", (topic_id,))
+    db.execute("""INSERT INTO topic_material(topic,lower_stars,formula,condition) VALUES(?,?,?,?)
+                  ON CONFLICT(topic) DO UPDATE SET lower_stars=excluded.lower_stars,
+                  formula=excluded.formula, condition=excluded.condition""",
+               (topic_id, stars if stars < 3 else 0, expression, scope))
+
+
 def record(db, args, today):
+    if args.command == "mark":
+        mark_topic(db, args.id, args.stars, args.formula, args.condition)
+        return
     if args.command == "core":
         if not db.execute("SELECT 1 FROM topics WHERE id=?", (args.id,)).fetchone():
             raise ValueError("找不到这个知识点编号")
@@ -406,6 +466,8 @@ def record(db, args, today):
     if args.command == "add":
         cur = db.execute("INSERT INTO topics(subject,title,source,created,exam) VALUES(?,?,?,?,?)",
                          (args.subject, args.title, args.source, str(day), str(args.exam) if args.exam else None))
+        if args.stars or args.formula or args.condition:
+            mark_topic(db, cur.lastrowid, args.stars, args.formula, args.condition)
         return cur.lastrowid
     t = db.execute("SELECT created FROM topics WHERE id=?", (args.id,)).fetchone()
     if not t:
@@ -447,7 +509,7 @@ def run(root, argv=None, now=None, notify=None):
     try:
         with db:
             db.execute("BEGIN IMMEDIATE")
-            if args.command in ("add", "assess", "exam", "core"):
+            if args.command in ("add", "assess", "exam", "core", "mark"):
                 topic_id = record(db, args, today)
             if notify_now:
                 sent = db.execute("SELECT 1 FROM reminders WHERE day=?", (alarm_day,)).fetchone()
