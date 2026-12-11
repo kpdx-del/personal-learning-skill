@@ -6,6 +6,7 @@ import sys
 from pathlib import Path, PureWindowsPath
 
 import learning
+import vault_notes
 
 SKILL = Path(__file__).resolve().parents[1]
 ASSETS = SKILL / "assets"
@@ -39,8 +40,8 @@ def initialize(root, names):
         raise ValueError("请选择技能安装目录以外的学习库位置")
     root.mkdir(parents=True, exist_ok=True)
     marker = root / MARKER
-    if not marker.is_file() and any(root.iterdir()):
-        raise ValueError("此文件夹已有其他内容，请指定一个新的或空的学习库目录")
+    if not marker.is_file() and any(p.name != ".obsidian" or not p.is_dir() for p in root.iterdir()):
+        raise ValueError("此文件夹已有其他内容，请指定新目录或空目录。在现有 Obsidian 仓库中请指定专用子目录。")
     marker.touch(exist_ok=True)
     for source in ASSETS.rglob("*"):
         if source.is_file():
@@ -59,10 +60,13 @@ def initialize(root, names):
             with route.open("x", encoding="utf-8") as stream:
                 stream.write(f"# {name}课程路线\n\n## 学习目标\n\n## 章节与资料\n\n"
                              "填写章节、材料位置与要独立完成的练习。\n\n"
-                             f"## 练习与复习\n\n[[subjects/{name}/错误档案|错误档案]] · "
-                             f"[[subjects/{name}/学习进度|学习进度]]\n")
+                             "## 练习与复习\n\n[知识点与作答笔记](./知识档案.md) · "
+                             "[错误档案](./错误档案.md) · [学习进度](./学习进度.md) · "
+                             "[返回看板](../../DASHBOARD.md)\n")
     learning.run(root, ["refresh"])
+    vault_notes.seed_bookmarks(root)
     print(root / "DASHBOARD.md")
+    print(vault_notes.open_uri(root / "DASHBOARD.md"))
 
 
 def main():

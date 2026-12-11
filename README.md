@@ -25,7 +25,12 @@ python -X utf8 -B skills/personal-learning/scripts/study.py --vault "../我的�
 python -X utf8 -B skills/personal-learning/scripts/study.py --vault "../我的学习库" learn refresh
 ```
 
-用 Obsidian 打开新建的库，在 `DASHBOARD.md` 选学科。第一次看到“还没有登记知识点”是预期结果。再次用 `init` 指定其他学科可扩充同一学习库。
+### 在 Obsidian 里练习
+
+- **已有仓库**。把上面命令的 `--vault` 换成现有仓库内的新子目录，例如 `../我的笔记/课程学习`。在 Obsidian 文件列表打开 `课程学习/DASHBOARD.md`，右键添加书签。
+- **新建独立仓库**。在 Obsidian 选择“打开本地文件夹为仓库”，选中刚建的学习库。左侧书签有“学习看板”和“今日复习”。注册后也可使用建库命令输出的看板链接。[Obsidian 仓库说明](https://obsidian.md/help/manage-vaults)
+- **开始作答**。先登记一个真实知识点，再从看板或复习清单点“打开笔记”。在“独立作答”写下解法，在“订正与复测”接着写。回复 Codex“我写好了，请看这页”即可继续。刷新看板会保留手写的内容。[学习库使用说明](skills/personal-learning/assets/使用说明.md)
+- **复盘纸卷**。批改后从看板的“错题”进入错误档案，点开学生卷、原答照片和该题的评分细则。所有这些入口使用库内相对链接，整库移动后仍可使用。
 
 想试纸卷时，在自己的 Python 虚拟环境里安装可选依赖，再导入随附的三个原创或改编示例。以下命令能生成一份 15 分钟的 A4 学生卷和配套评分卷。输出的卷号可用于交卷和重练。
 

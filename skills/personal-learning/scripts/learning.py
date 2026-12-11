@@ -10,6 +10,8 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import vault_notes
+
 DAYS = (0, 1, 3, 7, 14, 30)
 KINDS = {"回忆": 1, "解释": 2, "解题": 3, "迁移": 4}
 RESULTS = ("通过", "错误", "提示")
@@ -211,7 +213,7 @@ def collect(db, today):
     return items
 
 
-def task_rows(due, today):
+def task_rows(due, today, root, directory):
     for i in due:
         t, s = i.topic, i.state
         exam = i.exam_left(today)
@@ -232,30 +234,42 @@ def task_rows(due, today):
             action = "闭卷独立解题，保留完整过程"
         else:
             action = "闭卷回忆并解释，再独立尝试一道题"
-        yield (t["id"], t["subject"], t["title"], s.due, "、".join(flags) or "今日", action)
+        note = vault_notes.link(directory, vault_notes.answer_note(root, t), "打开笔记")
+        yield (t["id"], t["subject"], t["title"], s.due, "、".join(flags) or "今日", action, note)
 
 
-TASK_COLS = ("编号", "学科", "知识点", "复测日期", "优先依据", "行动")
+TASK_COLS = ("编号", "学科", "知识点", "复测日期", "优先依据", "行动", "独立作答")
 
 
 def render(root, db, today, export=False):
     items = collect(db, today)
+    paper_links = vault_notes.graded_evidence(root, db)
+
+    def evidence(attempt, directory):
+        original = attempt["evidence"]
+        if links := paper_links.get(attempt["id"]):
+            return original + " · " + links
+        return vault_notes.reference(root, directory, original)
+
     grouped = defaultdict(list)
     for i in items:
         grouped[i.topic["subject"]].append(i)
     due = sorted((i for i in items if i.state.due <= today or i.state.redo == today),
                  key=lambda i: i.priority(today))
-    tasks = table(TASK_COLS, task_rows(due, today), "今日无待办" if items else EMPTY)
-    queue = "## 每日复习清单\n\n" + tasks + "\n## 全部条目\n\n"
+    empty = "今日无待办" if items else EMPTY
+    tasks = table(TASK_COLS, task_rows(due, today, root, root), empty)
+    queue = "[返回学习看板](./DASHBOARD.md)\n\n## 每日复习清单\n\n" + tasks + "\n## 全部条目\n\n"
     rows = []
     for i in items:
         t, s = i.topic, i.state
         rows.append((t["id"], t["subject"], t["title"],
                      " / ".join(a["mistake"] for a in i.mistakes) or "—",
                      " / ".join(a["cause"] for a in i.mistakes) or "—",
-                     LEVELS[s.level], s.last or "—", s.due, s.errors, s.result, t["source"]))
+                     LEVELS[s.level], s.last or "—", s.due, s.errors, s.result,
+                     vault_notes.reference(root, root, t["source"]),
+                     vault_notes.link(root, vault_notes.answer_note(root, t), "打开笔记")))
     queue += table(("编号", "所属学科", "知识点", "历史错误", "根本原因", "掌握等级", "上次考核日期",
-                    "下次复习日期", "累计错误次数", "考核结果", "来源文件"), rows)
+                    "下次复习日期", "累计错误次数", "考核结果", "来源文件", "作答笔记"), rows)
     atomic_text(root / "REVIEW_QUEUE.md", page("跨学科复习队列", today, queue))
     progress, metrics, distribution, change = [], [], [], []
     navigation = []
@@ -263,10 +277,14 @@ def render(root, db, today, export=False):
         group = grouped[name]
         folder = root / "subjects" / name
         mastery = ratio(sum(i.state.level >= 3 for i in group), len(group))
-        route = course_route(folder).relative_to(root).with_suffix("").as_posix()
-        entry = f"- [[{route}|{name}]]"
-        if (folder / "question_bank" / "目录.md").is_file():
-            entry += f"　·　[[subjects/{name}/question_bank/目录|题库与已发卷]]"
+        route = course_route(folder)
+        for i in group:
+            vault_notes.ensure_answer_note(root, i.topic, route)
+        entry = "- " + vault_notes.link(root, route, name)
+        entry += " · " + vault_notes.link(root, folder / "错误档案.md", "错题")
+        catalog = folder / "question_bank" / "目录.md"
+        if catalog.is_file():
+            entry += " · " + vault_notes.link(root, catalog, "题库与已发卷")
         navigation.append(entry)
         progress.append((name, len(group) if group else EMPTY, mastery))
         retention = [r for i in group for r in i.retention]
@@ -290,26 +308,30 @@ def render(root, db, today, export=False):
                 if paired else EMPTY)
         change.append((name, week, len(paired) if paired else "—"))
         atomic_text(folder / "学习进度.md", page(name + " · 学习进度", today,
-                    f"已登记知识点的 L3+ 比例：{mastery}\n\n近七日同项等级变化：{week}\n\n[[{route}|查看课程路线与原资料]]"))
+                    f"已登记知识点的 L3+ 比例：{mastery}\n\n近七日同项等级变化：{week}\n\n"
+                    + vault_notes.link(folder, route, "查看课程路线与原资料")))
         atomic_text(folder / "知识档案.md", page(name + " · 知识档案", today,
-                    table(("编号", "知识点", "等级", "下次复测", "来源"), (
-                        (i.topic["id"], i.topic["title"], LEVELS[i.state.level], i.state.due, i.topic["source"]) for i in group))))
+                    table(("编号", "知识点", "等级", "下次复测", "来源", "作答笔记"), (
+                        (i.topic["id"], i.topic["title"], LEVELS[i.state.level], i.state.due,
+                         vault_notes.reference(root, folder, i.topic["source"]),
+                         vault_notes.link(folder, vault_notes.answer_note(root, i.topic), "打开笔记")) for i in group))))
         atomic_text(folder / "错误档案.md", page(name + " · 错误档案", today,
                     table(("编号", "知识点", "日期", "错误现象", "原始判断", "根本原因", "预防措施", "当次证据"), (
-                        (i.topic["id"], i.topic["title"], a["day"], a["mistake"], a["judgment"] or "历史未单列",
-                         a["cause"], a["prevention"] or "历史未单列", a["evidence"])
+                        (i.topic["id"], vault_notes.link(folder, vault_notes.answer_note(root, i.topic), "作答笔记") +
+                         " · " + i.topic["title"], a["day"], a["mistake"], a["judgment"] or "历史未单列",
+                         a["cause"], a["prevention"] or "历史未单列", evidence(a, folder))
                         for i in group for a in i.mistakes))))
         atomic_text(folder / "独立考核记录.md", page(name + " · 独立考核记录", today,
                     table(("编号", "知识点", "日期", "考核类型", "结果", "作答证据"), (
-                        (i.topic["id"], i.topic["title"], a["day"], a["kind"], a["result"], a["evidence"])
+                        (i.topic["id"], i.topic["title"], a["day"], a["kind"], a["result"], evidence(a, folder))
                         for i in group for a in i.attempts))))
     if due:
         late = sum(overdue(i.state.due, today) for i in due)
         daily = f"今天有 {len(due)} 项复习，其中 {late} 项逾期。\n\n"
-        daily += table(TASK_COLS, task_rows(due[:5], today))
+        daily += table(TASK_COLS, task_rows(due[:5], today, root, root))
     else:
         daily = "今天没有到期的复习。" if items else "还没有登记知识点。选择下面的学科即可开始。"
-    dash = "## 今日复习\n\n" + daily.rstrip() + "\n\n[[REVIEW_QUEUE|查看完整复习清单]]"
+    dash = "## 今日复习\n\n" + daily.rstrip() + "\n\n[查看完整复习清单](./REVIEW_QUEUE.md)"
     dash += "\n\n## 选择学科\n\n" + "\n".join(navigation)
     if items:
         statistics = "\n".join((
@@ -317,14 +339,16 @@ def render(root, db, today, export=False):
             "## 掌握分布\n", table(("学科", *LEVELS), distribution),
             "## 考核指标\n", table(("学科", "知识留存率", "重复错误率", "独立解题成功率"), metrics),
             "## 每周能力变化\n", table(("学科", "与七天前相比", "可比较知识点"), change),
-            "百分比括号中为分子/分母。[[使用说明#指标口径|查看指标定义]]。"))
+            "百分比括号中为分子/分母。[查看指标定义](./使用说明.md#指标口径)。"))
         dash += "\n\n> [!info]- 查看学习统计\n" + "\n".join("> " + line for line in statistics.splitlines())
     else:
         dash += "\n\n学习统计：暂无数据。"
-    dash += "\n\n[[使用说明]] · [[LEARNING_RULES|教学规则]] · [[题库与纸卷]]"
+    dash += "\n\n[使用说明](./使用说明.md) · [教学规则](./LEARNING_RULES.md) · [题库与纸卷](./题库与纸卷.md)"
     atomic_text(root / "DASHBOARD.md", page("学习看板", today, dash))
     if export:
-        atomic_text(root / "archives" / f"{today}-每日清单.md", page("每日复习清单", today, tasks))
+        archive = root / "archives"
+        archive_tasks = table(TASK_COLS, task_rows(due, today, root, archive), empty)
+        atomic_text(archive / f"{today}-每日清单.md", page("每日复习清单", today, archive_tasks))
     return len(due)
 
 

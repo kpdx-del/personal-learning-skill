@@ -6,6 +6,7 @@ import unittest
 from contextlib import redirect_stdout
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/personal-learning/scripts"))
 import learning as app
@@ -95,12 +96,14 @@ class WorkflowTests(unittest.TestCase):
         folder = self.root / "subjects" / "数学"
         (folder / "课程路线.md").rename(folder / "数学课程路线.md")
         self.cli("refresh", "--export")
-        self.assertIn("暂无数据", self.read("DASHBOARD.md"))
-        self.assertNotIn("0%", self.read("DASHBOARD.md"))
-        self.assertEqual(self.read("DASHBOARD.md").count("暂无数据"), 1)
-        self.assertIn("[[subjects/数学/数学课程路线|数学]]", self.read("DASHBOARD.md"))
-        self.assertIn("[[subjects/单片机/课程路线|单片机]]", self.read("DASHBOARD.md"))
-        self.assertIn("[[subjects/数学/数学课程路线|", self.read("subjects/数学/学习进度.md"))
+        dashboard = unquote(self.read("DASHBOARD.md"))
+        self.assertIn("暂无数据", dashboard)
+        self.assertNotIn("0%", dashboard)
+        self.assertEqual(dashboard.count("暂无数据"), 1)
+        self.assertIn("[数学](./subjects/数学/数学课程路线.md)", dashboard)
+        self.assertIn("[单片机](./subjects/单片机/课程路线.md)", dashboard)
+        self.assertIn("[查看课程路线与原资料](./数学课程路线.md)",
+                      unquote(self.read("subjects/数学/学习进度.md")))
         original = self.read("archives/2026-12-01-每日清单.md")
         self.cli("refresh", "--export")
         self.assertEqual(original, self.read("archives/2026-12-01-每日清单.md"))

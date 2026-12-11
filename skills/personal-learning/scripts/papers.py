@@ -11,12 +11,7 @@ import learning
 import question_bank as bank
 from paper_grading import apply_grades, manifest, prepare
 from paper_pdf import generate
-
-
-def outputs(root,p):
-    subject=root/"subjects"/p["subject"]
-    where="mock_exams" if p["mode"]=="模拟考试" else "worksheets"
-    return subject/where/(p["id"]+".pdf"),subject/"answer_keys"/(p["id"]+".pdf")
+from vault_notes import paper_files as outputs
 
 
 def issue(root,db,subject,mode,minutes,qs,today,key=None):
@@ -162,13 +157,15 @@ def run(root,argv=None):
         bank.schema(db)
         with db:
             db.execute("BEGIN IMMEDIATE")
-            if a.cmd=="import":
-                keys=bank.add_pack(db,a.subject,bank.read_json(a.file))
-                catalog(root,db,a.subject)
-                return "题号 "+", ".join(map(str,keys))
-            if a.cmd=="catalog":
-                catalog(root,db,a.subject)
-                return str(root/"subjects"/a.subject/"question_bank"/"目录.md")
+            if a.cmd in ("import", "catalog"):
+                if a.cmd == "import":
+                    keys = bank.add_pack(db, a.subject, bank.read_json(a.file))
+                    result = "题号 " + ", ".join(map(str, keys))
+                else:
+                    result = str(root / "subjects" / a.subject / "question_bank" / "目录.md")
+                catalog(root, db, a.subject)
+                learning.render(root, db, today)
+                return result
             if a.cmd=="similar":
                 return learning.table(("题号","相近题号","题干相似度","复核动作"),bank.similar(db,a.subject),"未发现相近题干")
             if a.cmd=="show":
