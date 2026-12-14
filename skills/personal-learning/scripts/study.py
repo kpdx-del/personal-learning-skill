@@ -60,8 +60,10 @@ def initialize(root, names):
             with route.open("x", encoding="utf-8") as stream:
                 stream.write(f"# {name}课程路线\n\n## 学习目标\n\n## 章节与资料\n\n"
                              "填写章节、材料位置与要独立完成的练习。\n\n"
-                             "## 练习与复习\n\n[星标知识点与公式](./知识档案.md) · "
-                             "[错误档案](./错误档案.md) · [学习进度](./学习进度.md) · "
+                             "## 练习与复习\n\n[复测日期](../../REVIEW_QUEUE.md) · "
+                             "[错题与错因](./错误档案.md) · "
+                             "[作答与订正记录](./独立考核记录.md) · "
+                             "[学习进度](./学习进度.md)\n\n[星标知识点与公式](./知识档案.md) · "
                              "[返回看板](../../DASHBOARD.md)\n")
     learning.run(root, ["refresh"])
     vault_notes.seed_bookmarks(root)

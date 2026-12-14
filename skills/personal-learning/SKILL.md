@@ -22,6 +22,8 @@ python -X utf8 -B scripts/study.py --vault "$vault" init 数学
 python -X utf8 -B scripts/study.py --vault "$vault" learn refresh
 ```
 
+期末滚动复习先核对清单与真实作答。用户未明确说写完的题按未写处理。需要次日复测 PDF 时，可用 exam-review 按考纲增加判断步骤，前列知识点，后附逐题标注的复测题，解析另存。
+
 建好的库可以在 Obsidian 打开，首页是 `DASHBOARD.md`。登记、复测、配置和备份见[使用说明](assets/使用说明.md)。对已有知识点要复用编号。写入后遇到视图刷新的错误，先检查记录是否已提交，再用 `learn refresh` 重建视图。
 
 ## 约定分工

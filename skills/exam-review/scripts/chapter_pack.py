@@ -48,6 +48,38 @@ def resolve(item):
     return sub(item)
 
 
+def prepare_retest(data):
+    """核对双向索引。是否符合考纲、是否比上次更难仍需逐题核实。"""
+    if not data.get('questions') or not data.get('sheet_pages') or not all(data['sheet_pages']):
+        raise ValueError('复测必须有知识点和题目，每页至少列一个知识点')
+    topics = {}
+    for page in data['sheet_pages']:
+        for block in page:
+            code = block.get('id')
+            title = block.get('title')
+            if not isinstance(code, str) or not re.fullmatch(r'K[1-9]\d*', code) or code in topics:
+                raise ValueError('知识点编号应为不重复的 K1、K2 等')
+            if not isinstance(title, str) or not title.strip() or '$' in title or not block.get('body'):
+                raise ValueError(f'{code} 需要纯文字标题与复习要点')
+            topics[code] = block
+            block['numbers'] = []
+    for i, q in enumerate(data['questions'], 1):
+        codes = q.get('topics')
+        if (not isinstance(codes, list) or not codes
+                or any(not isinstance(c, str) or c not in topics for c in codes)
+                or len(set(codes)) != len(codes)):
+            raise ValueError(f'第 {i} 题需标明有效且不重复的知识点编号')
+        for field in ('challenge', 'source'):
+            if not isinstance(q.get(field), str) or not q[field].strip():
+                raise ValueError(f'第 {i} 题缺少 {field}，须注明难度变化和考纲依据')
+        q['topic_label'] = '  ·  '.join(f"{c} {topics[c]['title']}" for c in codes)
+        for c in codes:
+            topics[c]['numbers'].append(str(i))
+    for code, block in topics.items():
+        if not block['numbers']:
+            raise ValueError(f'{code} 没有对应复测题')
+
+
 def formulas(obj):
     if isinstance(obj, dict):
         for value in obj.values():
@@ -84,6 +116,8 @@ def main():
     data = json.loads(args.content.read_text(encoding='utf-8-sig'))
     if not re.fullmatch(r'[^<>:"/\\|?*\x00-\x1f]+', data['name']) or data['name'] in ('.','..'):
         raise ValueError('name 应为文件名，不能包含目录或路径分隔符')
+    if data.get('mode') == 'retest':
+        prepare_retest(data)
     style, fonts = load_theme(args.theme)
     receipt = None
     if args.reuse:
@@ -120,7 +154,7 @@ def main():
             os.replace(src, target)
         if receipt:
             receipt.save(staged_hashes)
-    print(f'{data["name"]}  {len(data["questions"])} 题，3 份 PDF；模板 {style["name"]}；本地用时 {time.perf_counter()-started:.2f} 秒')
+    print(f'{data["name"]}  {len(data["questions"])} 题，{len(products)} 份 PDF；模板 {style["name"]}；本地用时 {time.perf_counter()-started:.2f} 秒')
 
 
 def render_preview(pdf, directory):

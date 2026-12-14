@@ -112,15 +112,36 @@ class Page:
         self.canvas.showPage()
 
 
+def write_sheet(sheet, data, total):
+    for i, sections in enumerate(data['sheet_pages'], 1):
+        sheet.start(data['sheet_title'], data['scope'], i, total)
+        for block in sections:
+            if data.get('mode') == 'retest':
+                sheet.heading(f"{block['id']}   {block['title']}")
+                sheet.line('对应第 ' + '、'.join(block['numbers']) + ' 题', 10)
+            else:
+                sheet.heading(block['title'])
+            sheet.blocks(block['body'])
+            sheet.y += 9
+        sheet.line(data['sheet_source'], 9.5)
+        sheet.finish()
+
+
 def build(data, dest, sources, images, style):
     qs = data['questions']
     mark = lambda q: sum(p['points'] for p in q['answer'])
     points, minutes = sum(map(mark, qs)), sum(q['minutes'] for q in qs)
     def doc(name, kind):
         return Page(dest / (data['name']+name+'.pdf'), data, kind, images, style)
-    student = doc('习题册', '学生卷')
+    retest = data.get('mode') == 'retest'
+    offset = len(data['sheet_pages']) if retest else 0
+    student = doc('习题册', '复测学生卷' if retest else '学生卷')
+    if retest:
+        write_sheet(student, data, offset + len(qs))
     for i,q in enumerate(qs,1):
-        student.start(q['title'], f"第 {i} 题   /   {mark(q)} 分   /   {q['minutes']} 分钟       全册 {points} 分，建议 {minutes} 分钟", i,len(qs))
+        student.start(q['title'], f"第 {i} 题   /   {mark(q)} 分   /   {q['minutes']} 分钟       全册 {points} 分，建议 {minutes} 分钟", offset+i, offset+len(qs))
+        if retest:
+            student.line('对应知识点   ' + q['topic_label'], 10.5)
         student.blocks(q['stem'])
         if 'figure' in q:
             student.figure(q['figure'], sources)
@@ -146,23 +167,18 @@ def build(data, dest, sources, images, style):
         for i in group:
             q=qs[i-1]
             key.heading(f"第 {i} 题   {q['title']}   /   {mark(q)} 分")
+            if retest:
+                key.line(f"学生卷第 {offset+i} 页   /   {q['challenge']}", 10)
             for part in q['answer']:
                 key.blocks([f"〔{part['points']} 分〕"+part['text'][0], *part['text'][1:]])
             key.y += 12
         key.finish()
     key.canvas.save()
 
-    sheet = doc('知识点公式提要', '公式提要')
-    for i,sections in enumerate(data['sheet_pages'],1):
-        sheet.start(data['sheet_title'], data['scope'], i, len(data['sheet_pages']))
-        for block in sections:
-            sheet.heading(block['title'])
-            sheet.blocks(block['body'])
-            sheet.y += 9
-        sheet.line(data['sheet_source'],9.5)
-        sheet.finish()
-    sheet.canvas.save()
-
+    if not retest:
+        sheet = doc('知识点公式提要', '公式提要')
+        write_sheet(sheet, data, len(data['sheet_pages']))
+        sheet.canvas.save()
 
 
 def register_fonts(fonts):

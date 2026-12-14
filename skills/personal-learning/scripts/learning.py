@@ -263,6 +263,45 @@ def task_rows(due, today, root, directory):
 TASK_COLS = ("编号", "学科", "知识点", "复测日期", "优先依据", "行动", "独立作答")
 
 
+def daily_list(due, today, root):
+    return "\n\n".join(
+        f"- **{subject} · {cell(title)}**　〔{number}〕 · {note}\n"
+        f"  - {action}\n  - {flags} · 复测 {when}"
+        for number, subject, title, when, flags, action, note in task_rows(due, today, root, root))
+
+
+def folded(title, lines):
+    return f"> [!note]- {title}\n" + "\n".join(f"> - {line}" for line in lines)
+
+
+def topic_summary(i, root):
+    t, s = i.topic, i.state
+    note = vault_notes.link(root, vault_notes.answer_note(root, t), "打开笔记")
+    details = [note, f"{LEVELS[s.level]} · 上次考核 {s.last or '—'} · {s.result} · 累计失误 {s.errors} 次",
+               f"**来源**　{cell(vault_notes.reference(root, root, t['source']))}"]
+    for a in reversed(i.mistakes):
+        details.extend([f"**{a['day']} · {a['result']}**　{cell(a['mistake'])}",
+                        f"**错因**　{cell(a['cause'])}"])
+    return folded(f"{s.due} · {cell(vault_notes.starred_title(t))}　〔{t['id']}〕", details)
+
+
+def error_notes(group, root, folder, evidence):
+    notes = []
+    for i in group:
+        note = vault_notes.link(folder, vault_notes.answer_note(root, i.topic), "作答笔记")
+        for n, a in enumerate(reversed(i.mistakes)):
+            index = len(i.mistakes) - n
+            title = f"{a['day']} · {cell(vault_notes.starred_title(i.topic))}　〔{i.topic['id']}〕· 记录 {index} · {a['result']}"
+            notes.append(folded(title, [
+                note,
+                f"**错误现象**　{cell(a['mistake'])}",
+                f"**原始判断**　{cell(a['judgment'] or '历史未单列')}",
+                f"**根本原因**　{cell(a['cause'])}",
+                f"**预防措施**　{cell(a['prevention'] or '历史未单列')}",
+                f"**当次证据**　{cell(evidence(a, folder))}"]))
+    return "\n\n".join(notes) or EMPTY
+
+
 def render(root, db, today, export=False):
     items = collect(db, today)
     paper_links = vault_notes.graded_evidence(root, db)
@@ -279,20 +318,15 @@ def render(root, db, today, export=False):
     due = sorted((i for i in items if i.state.due <= today or i.state.redo == today),
                  key=lambda i: i.priority(today))
     empty = "今日无待办" if items else EMPTY
-    tasks = table(TASK_COLS, task_rows(due, today, root, root), empty)
-    queue = "[返回学习看板](./DASHBOARD.md)\n\n## 每日复习清单\n\n" + tasks + "\n## 全部条目\n\n"
-    rows = []
-    for i in items:
-        t, s = i.topic, i.state
-        rows.append((t["id"], t["subject"], vault_notes.starred_title(t),
-                     " / ".join(a["mistake"] for a in i.mistakes) or "—",
-                     " / ".join(a["cause"] for a in i.mistakes) or "—",
-                     LEVELS[s.level], s.last or "—", s.due, s.errors, s.result,
-                     vault_notes.reference(root, root, t["source"]),
-                     vault_notes.link(root, vault_notes.answer_note(root, t), "打开笔记")))
-    queue += table(("编号", "所属学科", "知识点", "历史错误", "根本原因", "掌握等级", "上次考核日期",
-                    "下次复习日期", "累计错误次数", "考核结果", "来源文件", "作答笔记"), rows)
-    atomic_text(root / "REVIEW_QUEUE.md", page("跨学科复习队列", today, queue))
+    queue = ["[返回学习看板](./DASHBOARD.md)", "## 每日复习清单", daily_list(due, today, root) or empty, "## 全部条目"]
+    if items:
+        queue.append("日期为下次复测日。展开知识点查看错因、考核结果和来源。")
+    else:
+        queue.append(EMPTY)
+    for name, group in grouped.items():
+        queue.append(f"### {name} · {len(group)} 项")
+        queue.extend(topic_summary(i, root) for i in sorted(group, key=lambda i: i.state.due))
+    atomic_text(root / "REVIEW_QUEUE.md", page("跨学科复习队列", today, "\n\n".join(queue)))
     progress, metrics, distribution, change = [], [], [], []
     navigation = []
     for name in subjects(root):
@@ -341,11 +375,7 @@ def render(root, db, today, export=False):
                          for i in entries)
         atomic_text(folder / "知识档案.md", page(name + " · 知识档案", today, "\n\n".join(cards) or EMPTY))
         atomic_text(folder / "错误档案.md", page(name + " · 错误档案", today,
-                    table(("编号", "知识点", "日期", "错误现象", "原始判断", "根本原因", "预防措施", "当次证据"), (
-                        (i.topic["id"], vault_notes.link(folder, vault_notes.answer_note(root, i.topic), "作答笔记") +
-                         " · " + vault_notes.starred_title(i.topic), a["day"], a["mistake"], a["judgment"] or "历史未单列",
-                         a["cause"], a["prevention"] or "历史未单列", evidence(a, folder))
-                        for i in group for a in i.mistakes))))
+                    error_notes(group, root, folder, evidence)))
         atomic_text(folder / "独立考核记录.md", page(name + " · 独立考核记录", today,
                     table(("编号", "知识点", "日期", "考核类型", "结果", "作答证据"), (
                         (i.topic["id"], i.topic["title"], a["day"], a["kind"], a["result"], evidence(a, folder))
@@ -353,7 +383,7 @@ def render(root, db, today, export=False):
     if due:
         late = sum(overdue(i.state.due, today) for i in due)
         daily = f"今天有 {len(due)} 项复习，其中 {late} 项逾期。\n\n"
-        daily += table(TASK_COLS, task_rows(due[:5], today, root, root))
+        daily += daily_list(due[:5], today, root)
     else:
         daily = "今天没有到期的复习。" if items else "还没有登记知识点。选择下面的学科即可开始。"
     dash = "## 今日复习\n\n" + daily.rstrip() + "\n\n[查看完整复习清单](./REVIEW_QUEUE.md)"

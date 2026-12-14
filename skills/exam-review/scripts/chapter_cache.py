@@ -68,8 +68,12 @@ def signature(args, data, fonts):
 
 
 def targets(args, data):
-    counts = [('习题册', len(data['questions'])), ('解析与评分', len(data['answer_pages'])),
-              ('知识点公式提要', len(data['sheet_pages']))]
+    retest = data.get('mode') == 'retest'
+    sheets = len(data['sheet_pages'])
+    counts = [('习题册', len(data['questions']) + (sheets if retest else 0)),
+              ('解析与评分', len(data['answer_pages']))]
+    if not retest:
+        counts.append(('知识点公式提要', sheets))
     destinations = []
     for label, count in counts:
         stem = data['name'] + label

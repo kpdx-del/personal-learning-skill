@@ -8,6 +8,8 @@
 
 默认使用「青墨 A4 练习纸」：微软雅黑正文、深青色小标题，每道题单独一页。你可以说「换成黑白宋体，增大字号，放宽答题横线」，也可以自行编辑 JSON，修改颜色、字体、页边距、正文行距和横线间距。首次试用可直接运行[原创示例和模板说明](skills/exam-review/references/chapter-packs.md)。
 
+需要次日复测时，可以说“按复习清单里的错题出一份考纲内提高难度的复测卷”。[复测模式](skills/exam-review/references/chapter-packs.md#次日复测)把知识点与对应题号放在学生卷前页，后面每题标明考点，解析和评分另存。Obsidian 复习清单按学科折叠显示错因与记录，保留作答笔记入口。
+
 ## 在 Codex 里使用
 
 1. 下载或克隆本仓库，将整个 [personal-learning](skills/personal-learning) 文件夹复制到 `~/.codex/skills/`。设置了 `CODEX_HOME` 时使用其下的 `skills/`。新会话中可用 `$personal-learning` 调用。

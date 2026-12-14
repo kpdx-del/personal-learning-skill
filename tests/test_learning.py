@@ -195,6 +195,24 @@ class WorkflowTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.assess(1, "回忆", "通过", "证据", "--date", when)
 
+    def test_review_wraps_long_records_without_wide_tables(self):
+        self.add("数学", "长题目")
+        for n in (1, 2):
+            self.assess(1, "解释", "错误", f"口答{n}", "--mistake", f"错误{n}",
+                        "--cause", f"很长的原因{n}\n第二行")
+        queue = self.read("REVIEW_QUEUE.md")
+        self.assertIn("### 数学", queue)
+        self.assertIn("> [!note]- 2026-12-02", queue)
+        self.assertIn("累计失误 2 次", queue)
+        self.assertIn("重复失误", queue)
+        for f in ("REVIEW_QUEUE.md", "subjects/数学/错误档案.md"):
+            text = self.read(f)
+            self.assertNotIn("| --- |", text)
+            for n in (1, 2):
+                self.assertIn(f"很长的原因{n} 第二行", text)
+                self.assertIn(f"错误{n}", text)
+        self.assertIn("先逐项验证前提", self.read("subjects/数学/错误档案.md"))
+
     def test_corrective_solve_cannot_inflate_success(self):
         self.add()
         self.assess(1, "解释", "提示", "证据", "--mistake", "需提示", "--cause", "混淆定义")
