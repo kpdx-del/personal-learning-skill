@@ -8,6 +8,8 @@
 
 默认使用「青墨 A4 练习纸」：微软雅黑正文、深青色小标题，每道题单独一页。你可以说「换成黑白宋体，增大字号，放宽答题横线」，也可以自行编辑 JSON，修改颜色、字体、页边距、正文行距和横线间距。首次试用可直接运行[原创示例和模板说明](skills/exam-review/references/chapter-packs.md)。
 
+制作[分章详解册](skills/exam-review/references/answer-navigation.md)时，每页顶部可按章节或学生册页码查题。题头按知识点列出已核实的 PPT 页码，电子版点开原页后可返回对应解析。打印版保留相同的正文页码，便于纸笔练习时对照。
+
 需要次日复测时，可以说“按复习清单里的错题出一份考纲内提高难度的复测卷”。[复测模式](skills/exam-review/references/chapter-packs.md#次日复测)把知识点与对应题号放在学生卷前页，后面每题标明考点，解析和评分另存。Obsidian 复习清单按学科折叠显示错因与记录，保留作答笔记入口。
 
 ## 在 Codex 里使用
@@ -60,7 +62,7 @@ python -X utf8 -B skills/personal-learning/scripts/study.py --vault "../我的�
 
 每位使用者从新库开始。新库中的 Git 忽略规则默认排除本人的资料、答卷和学习记录。命令行在本机读写文件。选择把材料交给带模型的客户端时，按该客户端的设置处理。更新 Skill 时替换安装目录，备份时复制自己的数据目录。
 
-维护者可先安装纸卷依赖，再在仓库根目录运行 `python -X utf8 -B -m unittest discover -s tests -v`。测试使用临时库和原创示例，不会向日常学习库写入记录。
+维护者可先安装纸卷依赖与[分章练习依赖](skills/exam-review/requirements.txt)，再在仓库根目录运行 `python -X utf8 -B -m unittest discover -s tests -v`。测试使用临时库和原创示例，不会向日常学习库写入记录。
 
 ## 许可证
 
